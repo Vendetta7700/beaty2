@@ -74,6 +74,27 @@ telegram_identities = table("telegram_identities", pk(),
     moment("created_at"), moment("updated_at"),
 )
 
+telegram_initdata_replays = table(
+    "telegram_initdata_replays",
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column("fingerprint", BYTEA, nullable=False),
+    Column("key_version", SmallInteger, nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    moment("created_at"),
+    CheckConstraint("octet_length(fingerprint) = 32"),
+    CheckConstraint("key_version > 0"),
+    UniqueConstraint(
+        "key_version",
+        "fingerprint",
+        name="telegram_initdata_replays_unique",
+    ),
+)
+
+Index(
+    "telegram_initdata_replays_expiry_idx",
+    telegram_initdata_replays.c.expires_at,
+)
+
 
 def hours_check():
     return CheckConstraint(
