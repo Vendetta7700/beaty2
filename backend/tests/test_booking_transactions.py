@@ -311,7 +311,8 @@ def test_cutoff_and_completed_state(studio_data):
 
     with Session(engine) as session:
         with pytest.raises(
-            BookingError, match="Cancellation cutoff has passed"
+            BookingError,
+            match="Cancellation cutoff has passed",
         ):
             change_status(
                 session,
