@@ -23,6 +23,7 @@ class TelegramAuthError(ValueError):
 class ValidatedInitData:
     fields: Mapping[str, str]
     auth_date: int
+    replay_material: bytes
 
 
 def validate_init_data(
@@ -96,7 +97,15 @@ def validate_init_data(
     if not hmac.compare_digest(expected_hash, supplied_hash):
         raise TelegramAuthError("Invalid Telegram signature")
 
-    return ValidatedInitData(
-        fields=MappingProxyType(fields),
-        auth_date=auth_date,
-    )
+    replay_material = (
+    data_check_string.encode("utf-8")
+    + b"\n"
+    + supplied_hash.encode("ascii")
+)
+
+    
+   return ValidatedInitData(
+    fields=MappingProxyType(fields),
+    auth_date=auth_date,
+    replay_material=replay_material,
+)
