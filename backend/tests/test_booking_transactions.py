@@ -73,33 +73,51 @@ def inputs(studio_data):
     return engine, Actor("client", client, identity), NewBooking(client, service, start, uuid4())
 
 
+
 def test_create_and_status_transaction(studio_data):
     engine, actor, request = inputs(studio_data)
-    # Test data supplies an opaque value; no fingerprint algorithm is exercised.
     fp = Fingerprint(b"t" * 32, 1, 1)
+
     with Session(engine) as session:
         booking_id = create_booking(session, request, actor, fp)
+
     with Session(engine) as session:
-        row = session.execute(select(bookings).where(bookings.c.id == booking_id)).mappings().one()
+        row = session.execute(
+            select(bookings).where(bookings.c.id == booking_id)
+        ).mappings().one()
+
         assert row["status"] == "pending"
         assert row["price"] == Decimal("123.45")
         assert row["ends_at"] == request.starts_at + timedelta(minutes=90)
-        assert row["occupied_until"] == row["ends_at"] + timedelta(minutes=row["buffer_minutes"])
+        assert row["occupied_until"] == (
+            row["ends_at"] + timedelta(minutes=row["buffer_minutes"])
+        )
+
         session.rollback()
+
         with pytest.raises(ExistingRequest) as existing:
             create_booking(session, request, actor, fp)
+
         assert existing.value.booking_id == booking_id
+
     with Session(engine) as session:
-        change_status(session, booking_id, "confirmed", Actor("admin", None, actor.telegram_identity_id))
+        change_status(
+            session,
+            booking_id,
+            "confirmed",
+            Actor("admin", None, actor.telegram_identity_id),
+        )
+
     with Session(engine) as session:
         with pytest.raises(BookingError, match="Visit has not ended"):
-    change_status(
-        session,
-        booking_id,
-        "no_show",
-        Actor("admin", None, actor.telegram_identity_id),
-        now=request.starts_at,
-    )
+            change_status(
+                session,
+                booking_id,
+                "no_show",
+                Actor("admin", None, actor.telegram_identity_id),
+                now=request.starts_at,
+            )
+
 
 
 def test_concurrent_same_key(studio_data):
