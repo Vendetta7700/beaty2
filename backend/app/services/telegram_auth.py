@@ -98,14 +98,13 @@ def validate_init_data(
         raise TelegramAuthError("Invalid Telegram signature")
 
     replay_material = (
-    data_check_string.encode("utf-8")
-    + b"\n"
-    + supplied_hash.encode("ascii")
-)
+        data_check_string.encode("utf-8")
+        + b"\n"
+        + supplied_hash.encode("ascii")
+    )
 
-    
-   return ValidatedInitData(
-    fields=MappingProxyType(fields),
-    auth_date=auth_date,
-    replay_material=replay_material,
-)
+    return ValidatedInitData(
+        fields=MappingProxyType(fields),
+        auth_date=auth_date,
+        replay_material=replay_material,
+    )
