@@ -38,4 +38,4 @@ jobs:
       - name: Run booking actor validation tests
         working-directory: backend
         run: |
-          python -m pytest tests/test_booking_actor_validation.py -v
+          python -m pytest tests -v
