@@ -92,9 +92,14 @@ def test_create_and_status_transaction(studio_data):
     with Session(engine) as session:
         change_status(session, booking_id, "confirmed", Actor("admin", None, actor.telegram_identity_id))
     with Session(engine) as session:
-        with pytest.raises(TransitionError):
-            change_status(session, booking_id, "no_show", Actor("admin", None, actor.telegram_identity_id),
-                          now=request.starts_at)
+        with pytest.raises(BookingError, match="Visit has not ended"):
+    change_status(
+        session,
+        booking_id,
+        "no_show",
+        Actor("admin", None, actor.telegram_identity_id),
+        now=request.starts_at,
+    )
 
 
 def test_concurrent_same_key(studio_data):
@@ -162,9 +167,14 @@ def test_cutoff_and_completed_state(studio_data):
     with Session(engine) as session:
         change_status(session, booking_id, "confirmed", admin)
     with Session(engine) as session:
-        with pytest.raises(TransitionError):
-            change_status(session, booking_id, "cancelled", actor,
-                          now=request.starts_at-timedelta(hours=1))
+        with pytest.raises(BookingError, match="Cancellation cutoff has passed"):
+    change_status(
+        session,
+        booking_id,
+        "cancelled",
+        actor,
+        now=request.starts_at - timedelta(hours=1),
+    )
     with Session(engine) as session:
         change_status(session, booking_id, "completed", admin,
                       now=request.starts_at+timedelta(minutes=90))
