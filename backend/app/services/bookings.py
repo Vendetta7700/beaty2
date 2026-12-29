@@ -10,7 +10,6 @@ from uuid import UUID
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-
 from app.models import (
     bookings, clients, schedule_revision, services, studio_settings, telegram_identities,
 )
@@ -55,6 +54,25 @@ def _lock_calendar(session: Session) -> None:
                     .with_for_update(read=True)).scalar_one()
 
 
+def _validate_actor_identity(session: Session, actor: Actor, target_client_id: int | None = None) -> None:
+    if actor.kind not in {"client", "admin"} or actor.telegram_identity_id is None:
+        raise BookingError("A booking creator is required")
+    identity = session.execute(
+        select(telegram_identities.c.id, telegram_identities.c.client_id).where(
+            telegram_identities.c.id == actor.telegram_identity_id
+        )
+    ).mappings().one_or_none()
+    if identity is None:
+        raise BookingError("Telegram identity not found")
+    if actor.kind == "client":
+        if actor.client_id is None or identity["client_id"] != actor.client_id:
+            raise BookingError("Client identity mismatch")
+        if target_client_id is not None and actor.client_id != target_client_id:
+            raise BookingError("Client may only act on their own booking")
+    elif actor.client_id is not None:
+        raise BookingError("Admin actor cannot carry a client identity")
+
+
 def _existing(session: Session, actor: Actor, key: UUID) -> int | None:
     return session.execute(select(bookings.c.id).where(
         bookings.c.created_by_type == actor.kind,
@@ -73,15 +91,15 @@ def create_booking(
     *, now: datetime | None = None,
 ) -> int:
     """Own a transaction on a fresh Session; return the new internal booking ID."""
-    if actor.kind not in {"client", "admin"} or actor.telegram_identity_id is None:
-        raise BookingError("A booking creator is required")
     if request.starts_at.utcoffset() is None:
         raise BookingError("An aware start time is required")
-    if not fingerprint.value or fingerprint.key_version < 1 or fingerprint.format_version < 1:
-        raise BookingError("A versioned request fingerprint is required")
+    if not isinstance(fingerprint.value, bytes) or len(fingerprint.value) != 32 \
+            or fingerprint.key_version < 1 or fingerprint.format_version < 1:
+        raise BookingError("A versioned 32-byte HMAC-SHA256 fingerprint is required")
     now = now or datetime.now(timezone.utc)
     try:
         with session.begin():
+            _validate_actor_identity(session, actor, request.client_id)
             _lock_calendar(session)
             client = session.execute(select(clients).where(clients.c.id == request.client_id)
                                      .with_for_update()).mappings().one_or_none()
@@ -132,7 +150,6 @@ def create_booking(
         code = getattr(exc.orig, "sqlstate", None)
         if code not in {"23505", "23P01"}:
             raise
-        # The failed transaction has ended. A concurrent winner is visible in a new one.
         with session.begin():
             existing = _existing(session, actor, request.request_key)
         if existing is not None:
@@ -150,24 +167,26 @@ def change_status(
     now = now or datetime.now(timezone.utc)
     with session.begin():
         _lock_calendar(session)
-        client_id = session.execute(select(bookings.c.client_id).where(bookings.c.id == booking_id)
-                                    ).scalar_one_or_none()
-        if client_id is None:
-            raise BookingError("Booking not found")
-        session.execute(select(clients.c.id).where(clients.c.id == client_id)
-                        .with_for_update()).scalar_one()
         booking = session.execute(select(bookings).where(bookings.c.id == booking_id)
-                                  .with_for_update()).mappings().one()
-        if booking["client_id"] != client_id:
-            raise BookingConflict("Booking owner changed")
+                                  .with_for_update()).mappings().one_or_none()
+        if booking is None:
+            raise BookingError("Booking not found")
+        _validate_actor_identity(session, actor, booking["client_id"] if actor.kind == "client" else None)
+        if actor.kind == "client" and target != "cancelled":
+            raise BookingError("Clients may only cancel their own booking")
+        session.execute(select(clients.c.id).where(clients.c.id == booking["client_id"])
+                        .with_for_update()).scalar_one()
         settings = session.execute(select(studio_settings).where(studio_settings.c.id == 1)
                                    ).mappings().one()
-        validate_transition(booking["status"], target, starts_at=booking["starts_at"],
-            ends_at=booking["ends_at"], now=now,
-            cancellation_cutoff_minutes=settings["cancellation_cutoff_minutes"],
-            client_cancellation=actor.kind == "client")
+        try:
+            validate_transition(booking["status"], target, starts_at=booking["starts_at"],
+                ends_at=booking["ends_at"], now=now,
+                cancellation_cutoff_minutes=settings["cancellation_cutoff_minutes"],
+                client_cancellation=actor.kind == "client")
+        except ValueError as exc:
+            raise BookingError(str(exc)) from exc
         session.execute(update(bookings).where(bookings.c.id == booking_id)
                         .values(status=target, updated_at=now))
         record_booking_event(session, booking_id=booking_id, previous=booking["status"], target=target,
-            actor=actor, reason=reason, recipient_telegram_id=_recipient(session, client_id),
+            actor=actor, reason=reason, recipient_telegram_id=_recipient(session, booking["client_id"]),
             max_attempts=settings["notification_settings"]["max_attempts"])
