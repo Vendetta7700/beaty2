@@ -14,9 +14,27 @@ permissions:
 
 jobs:
   unit-tests:
-    name: Backend unit tests
+    name: Backend tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: beauty_test
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: beauty_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U beauty_test -d beauty_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://beauty_test:test_password@localhost:5432/beauty_test
 
     steps:
       - name: Checkout repository
@@ -35,7 +53,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Run booking actor validation tests
+      - name: Run all backend tests
         working-directory: backend
         run: |
           python -m pytest tests -v
