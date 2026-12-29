@@ -16,9 +16,15 @@ from app.models import (
     notification_outbox_cycles, services, telegram_identities,
 )
 from app.services.bookings import (
-    BookingConflict, ExistingRequest, Fingerprint, NewBooking, change_status, create_booking,
+    BookingConflict,
+    BookingError,
+    ExistingRequest,
+    Fingerprint,
+    NewBooking,
+    change_status,
+    create_booking,
 )
-from app.services.lifecycle import Actor, TransitionError
+from app.services.lifecycle import Actor
 
 
 @pytest.fixture
