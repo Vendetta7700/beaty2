@@ -70,7 +70,7 @@ def inputs(studio_data):
 def test_create_and_status_transaction(studio_data):
     engine, actor, request = inputs(studio_data)
     # Test data supplies an opaque value; no fingerprint algorithm is exercised.
-    fp = Fingerprint(b"test-fixture", 1, 1)
+    fp = Fingerprint(b"t" * 32, 1, 1)
     with Session(engine) as session:
         booking_id = create_booking(session, request, actor, fp)
     with Session(engine) as session:
@@ -99,7 +99,7 @@ def test_concurrent_same_key(studio_data):
         with Session(engine) as session:
             barrier.wait(timeout=10)
             try:
-                return "created", create_booking(session, request, actor, Fingerprint(b"test-fixture", 1, 1))
+                return "created", create_booking(session, request, actor, Fingerprint(b"t" * 32, 1, 1))
             except ExistingRequest as exc:
                 return "existing", exc.booking_id
 
@@ -118,7 +118,7 @@ def test_concurrent_same_interval(studio_data):
             barrier.wait(timeout=10)
             try:
                 create_booking(session, NewBooking(request.client_id, request.service_id,
-                               request.starts_at, uuid4()), actor, Fingerprint(b"test-fixture", 1, 1))
+                               request.starts_at, uuid4()), actor, Fingerprint(b"t" * 32, 1, 1))
                 return "created"
             except BookingConflict:
                 return "conflict"
@@ -140,7 +140,7 @@ def test_event_failure_rolls_back_everything(studio_data, monkeypatch):
     monkeypatch.setattr(booking_service, "record_booking_event", fail_after_event)
     with Session(engine) as session:
         with pytest.raises(RuntimeError, match="simulated failure"):
-            create_booking(session, request, actor, Fingerprint(b"test-fixture", 1, 1))
+            create_booking(session, request, actor, Fingerprint(b"t" * 32, 1, 1))
     with Session(engine) as session:
         assert session.execute(select(bookings.c.id).where(
             bookings.c.client_id == request.client_id)).all() == []
@@ -152,7 +152,7 @@ def test_cutoff_and_completed_state(studio_data):
     engine, actor, request = inputs(studio_data)
     admin = Actor("admin", None, actor.telegram_identity_id)
     with Session(engine) as session:
-        booking_id = create_booking(session, request, actor, Fingerprint(b"test-fixture", 1, 1))
+        booking_id = create_booking(session, request, actor, Fingerprint(b"t" * 32, 1, 1))
     with Session(engine) as session:
         change_status(session, booking_id, "confirmed", admin)
     with Session(engine) as session:
@@ -169,7 +169,7 @@ def test_cutoff_and_completed_state(studio_data):
 
 def test_past_booking_and_active_limit(studio_data):
     engine, actor, request = inputs(studio_data)
-    fp = Fingerprint(b"test-fixture", 1, 1)
+    fp = Fingerprint(b"t" * 32, 1, 1)
     with Session(engine) as session:
         with pytest.raises(BookingConflict):
             create_booking(session, request, actor, fp, now=request.starts_at+timedelta(minutes=1))
