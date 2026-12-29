@@ -8,16 +8,11 @@ def replay_engine():
 
     engine = create_engine(url)
 
+    # The CI workflow applies Alembic migrations first.
+    # This fixture only cleans test data, never drops schema.
     with engine.begin() as connection:
-        telegram_initdata_replays.create(
-            connection,
-            checkfirst=True,
-        )
         connection.execute(telegram_initdata_replays.delete())
 
     yield engine
-
-    with engine.begin() as connection:
-        connection.execute(telegram_initdata_replays.delete())
 
     engine.dispose()
