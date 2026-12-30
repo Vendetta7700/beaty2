@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     database_url: str
     environment: str = "development"
+    app_origin: str | None = None
 
     bot_token: SecretStr | None = None
     initdata_fingerprint_keys: SecretStr | None = None
