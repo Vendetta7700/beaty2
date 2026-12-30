@@ -159,12 +159,34 @@ Index(
     postgresql_where=text("revoked_at IS NULL"),
 )
 
+csrf_tokens = table(
+    "csrf_tokens",
+    Column("id", BigInteger, Identity(always=True), primary_key=True),
+    Column(
+        "session_id",
+        BigInteger,
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("token_hash", BYTEA, nullable=False, unique=True),
+    moment("created_at"),
+    CheckConstraint(
+        "octet_length(token_hash) = 32",
+        name="csrf_tokens_hash_length",
+    ),
+)
+
+Index(
+    "csrf_tokens_session_created_idx",
+    csrf_tokens.c.session_id,
+    csrf_tokens.c.created_at,
+)
+
 def hours_check():
     return CheckConstraint(
         "(is_open AND start_time IS NOT NULL AND end_time IS NOT NULL AND start_time < end_time)"
         " OR (NOT is_open AND start_time IS NULL AND end_time IS NULL)"
     )
-
 
 weekly_schedule = table("weekly_schedule",
     Column("weekday", Integer, primary_key=True, autoincrement=False),
@@ -330,6 +352,8 @@ class TelegramIdentity(Base):
 class UserSession(Base):
     __table__ = sessions
     
+class CsrfToken(Base):
+    __table__ = csrf_tokens    
 
 class Booking(Base):
     __table__ = bookings
