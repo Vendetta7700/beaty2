@@ -14,7 +14,10 @@ from app.services.telegram_auth import (
     TelegramAuthError,
     validate_init_data,
 )
-from app.services.telegram_replays import register_initdata_replay
+from app.services.telegram_replays import (
+    TelegramReplayError,
+    register_initdata_replay,
+)
 from app.services.sessions import (
     CLIENT_ABSOLUTE_TIMEOUT,
     CLIENT_IDLE_TIMEOUT,
@@ -97,13 +100,18 @@ def authenticate_telegram_user(
     telegram_user_id = _extract_telegram_user_id(user_json)
 
     with db.begin():
-        register_initdata_replay(
-            db,
-            validated.replay_material,
-            validated.auth_date,
-            fingerprint_keys,
-            now=now,
-        )
+        try:
+            register_initdata_replay(
+                db,
+                validated.replay_material,
+                validated.auth_date,
+                fingerprint_keys,
+                now=now,
+            )
+        except TelegramReplayError as exc:
+            raise TelegramLoginError(
+                "Telegram initData has already been used or is invalid"
+            ) from exc
 
         identity_id = db.execute(
             pg_insert(telegram_identities)
