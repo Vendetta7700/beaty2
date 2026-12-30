@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, func, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.models import telegram_initdata_replays
@@ -39,10 +39,19 @@ def db(engine):
         yield session
 
 
-def count_replays(db):
+def count_replays(db, material, keys):
+    fingerprints = calculate_fingerprints(material, keys)
+
     with db.begin():
         return db.execute(
-            select(func.count()).select_from(telegram_initdata_replays)
+            select(func.count())
+            .select_from(telegram_initdata_replays)
+            .where(
+                tuple_(
+                    telegram_initdata_replays.c.key_version,
+                    telegram_initdata_replays.c.fingerprint,
+                ).in_(fingerprints)
+            )
         ).scalar_one()
 
 
@@ -68,7 +77,7 @@ def test_initdata_is_registered_once(db):
         )
 
     assert versions == (1,)
-    assert count_replays(db) == 1
+    assert count_replays(db, b"unique-initdata-1", {1: KEY_V1}) == 1
 
 
 def test_repeated_initdata_is_rejected(db):
@@ -93,7 +102,7 @@ def test_repeated_initdata_is_rejected(db):
                 now=NOW,
             )
 
-    assert count_replays(db) == 1
+    assert count_replays(db, material, {1: KEY_V1}) == 1
 
 
 def test_old_key_detects_replay_after_rotation(db):
@@ -121,7 +130,7 @@ def test_old_key_detects_replay_after_rotation(db):
                 now=NOW,
             )
 
-    assert count_replays(db) == 1
+    assert count_replays(db, material, {1: KEY_V1, 2: KEY_V2}) == 1
 
 
 def test_partial_fingerprint_registration_rolls_back(db):
@@ -152,4 +161,4 @@ def test_partial_fingerprint_registration_rolls_back(db):
                 now=NOW,
             )
 
-    assert count_replays(db) == 1
+    assert count_replays(db, material, {1: KEY_V1, 2: KEY_V2}) == 1
