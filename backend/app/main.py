@@ -2,7 +2,7 @@
 import logging
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
@@ -156,7 +156,7 @@ def health():
 def telegram_login(
     payload: TelegramLoginRequest,
     request: Request,
-    response: JSONResponse,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     require_allowed_origin(request)
