@@ -95,6 +95,69 @@ Index(
     telegram_initdata_replays.c.expires_at,
 )
 
+sessions = table(
+    "sessions",
+    Column(
+        "id",
+        BigInteger,
+        Identity(always=True),
+        primary_key=True,
+    ),
+    Column(
+        "telegram_identity_id",
+        BigInteger,
+        ForeignKey("telegram_identities.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("token_hash", BYTEA, nullable=False, unique=True),
+    moment("created_at"),
+    Column(
+        "last_activity_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    ),
+    Column(
+        "idle_expires_at",
+        DateTime(timezone=True),
+        nullable=False,
+    ),
+    Column(
+        "absolute_expires_at",
+        DateTime(timezone=True),
+        nullable=False,
+    ),
+    Column("revoked_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "octet_length(token_hash) = 32",
+        name="sessions_token_hash_length",
+    ),
+    CheckConstraint(
+        "idle_expires_at > created_at",
+        name="sessions_idle_expiry_after_creation",
+    ),
+    CheckConstraint(
+        "absolute_expires_at > created_at",
+        name="sessions_absolute_expiry_after_creation",
+    ),
+    CheckConstraint(
+        "idle_expires_at <= absolute_expires_at",
+        name="sessions_idle_before_absolute_expiry",
+    ),
+)
+
+Index(
+    "sessions_identity_active_idx",
+    sessions.c.telegram_identity_id,
+    sessions.c.revoked_at,
+)
+
+Index(
+    "sessions_expiry_idx",
+    sessions.c.idle_expires_at,
+    sessions.c.absolute_expires_at,
+    postgresql_where=text("revoked_at IS NULL"),
+)
 
 def hours_check():
     return CheckConstraint(
@@ -263,6 +326,10 @@ class Client(Base):
 class TelegramIdentity(Base):
     __table__ = telegram_identities
 
+
+class UserSession(Base):
+    __table__ = sessions
+    
 
 class Booking(Base):
     __table__ = bookings
