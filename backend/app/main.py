@@ -18,6 +18,7 @@ from app.services.csrf import (
 )
 from app.services.sessions import (
     SessionError,
+    revoke_session,
     validate_session,
 )
 from app.services.telegram_login import (
@@ -203,10 +204,10 @@ def telegram_login(
         "authenticated": True,
     }
 
-
 @app.post("/api/auth/csrf")
 def get_csrf_token(
     request: Request,
+    response: Response,
     session=Depends(get_current_session),
     db: Session = Depends(get_db),
 ):
@@ -223,6 +224,8 @@ def get_csrf_token(
             detail="Session is no longer valid",
         )
 
+    response.headers["Cache-Control"] = "no-store"
+
     return {
         "csrf_token": token,
     }
@@ -235,4 +238,28 @@ def current_user(
     return {
         "authenticated": True,
         "telegram_identity_id": session.telegram_identity_id,
+    }
+
+@app.post("/api/auth/logout")
+def logout(
+    response: Response,
+    session=Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    revoke_session(
+        db,
+        session.session_id,
+        session.telegram_identity_id,
+    )
+
+    response.delete_cookie(
+        key=SESSION_COOKIE,
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+
+    return {
+        "authenticated": False,
     }
