@@ -16,7 +16,6 @@ ACTIVITY_UPDATE_INTERVAL = timedelta(minutes=1)
 
 CLIENT_IDLE_TIMEOUT = timedelta(minutes=30)
 CLIENT_ABSOLUTE_TIMEOUT = timedelta(hours=12)
-
 ADMIN_IDLE_TIMEOUT = timedelta(minutes=15)
 ADMIN_ABSOLUTE_TIMEOUT = timedelta(hours=8)
 
@@ -75,24 +74,7 @@ def _validate_timeouts(
         raise SessionError("Invalid session expiration settings")
 
 
-def create_session(
-    db: Session,
-    telegram_identity_id: int,
-    *,
-    idle_timeout: timedelta,
-    absolute_timeout: timedelta,
-    now: datetime | None = None,
-) -> CreatedSession:
-    """Create a session and return its raw token exactly once.
-
-    The caller must use a fresh SQLAlchemy Session without an active
-    transaction. Only the SHA-256 token hash is stored in PostgreSQL.
-    """
-
-    now = now or datetime.now(timezone.utc)
-    _validate_now(now)
-    _validate_timeouts(idle_timeout, absolute_timeout)
-
+def _validate_identity_id(telegram_identity_id: int) -> None:
     if (
         not isinstance(telegram_identity_id, int)
         or isinstance(telegram_identity_id, bool)
@@ -100,34 +82,58 @@ def create_session(
     ):
         raise SessionError("Invalid Telegram identity")
 
+
+def create_session_in_transaction(
+    db: Session,
+    telegram_identity_id: int,
+    *,
+    idle_timeout: timedelta,
+    absolute_timeout: timedelta,
+    now: datetime | None = None,
+) -> CreatedSession:
+    """Create a session inside the caller's active transaction.
+
+    This function never commits, rolls back, or opens a transaction.
+    The caller is responsible for transaction completion.
+
+    The raw token is returned exactly once. Only its SHA-256 hash
+    is stored in PostgreSQL.
+    """
+    if not db.in_transaction():
+        raise SessionError("An active database transaction is required")
+
+    now = now or datetime.now(timezone.utc)
+    _validate_now(now)
+    _validate_timeouts(idle_timeout, absolute_timeout)
+    _validate_identity_id(telegram_identity_id)
+
     token = secrets.token_urlsafe(32)
     token_hash = _token_hash(token)
 
     idle_expires_at = now + idle_timeout
     absolute_expires_at = now + absolute_timeout
 
-    with db.begin():
-        identity_exists = db.execute(
-            select(telegram_identities.c.id).where(
-                telegram_identities.c.id == telegram_identity_id
-            )
-        ).scalar_one_or_none()
+    identity_exists = db.execute(
+        select(telegram_identities.c.id).where(
+            telegram_identities.c.id == telegram_identity_id
+        )
+    ).scalar_one_or_none()
 
-        if identity_exists is None:
-            raise SessionError("Telegram identity not found")
+    if identity_exists is None:
+        raise SessionError("Telegram identity not found")
 
-        session_id = db.execute(
-            insert(sessions)
-            .values(
-                telegram_identity_id=telegram_identity_id,
-                token_hash=token_hash,
-                created_at=now,
-                last_activity_at=now,
-                idle_expires_at=idle_expires_at,
-                absolute_expires_at=absolute_expires_at,
-            )
-            .returning(sessions.c.id)
-        ).scalar_one()
+    session_id = db.execute(
+        insert(sessions)
+        .values(
+            telegram_identity_id=telegram_identity_id,
+            token_hash=token_hash,
+            created_at=now,
+            last_activity_at=now,
+            idle_expires_at=idle_expires_at,
+            absolute_expires_at=absolute_expires_at,
+        )
+        .returning(sessions.c.id)
+    ).scalar_one()
 
     return CreatedSession(
         session_id=session_id,
@@ -136,6 +142,31 @@ def create_session(
         idle_expires_at=idle_expires_at,
         absolute_expires_at=absolute_expires_at,
     )
+
+
+def create_session(
+    db: Session,
+    telegram_identity_id: int,
+    *,
+    idle_timeout: timedelta,
+    absolute_timeout: timedelta,
+    now: datetime | None = None,
+) -> CreatedSession:
+    """Create and commit a session using an independent transaction.
+
+    The caller must provide a fresh SQLAlchemy Session without
+    an active transaction.
+    """
+    with db.begin():
+        created = create_session_in_transaction(
+            db,
+            telegram_identity_id,
+            idle_timeout=idle_timeout,
+            absolute_timeout=absolute_timeout,
+            now=now,
+        )
+
+    return created
 
 
 def validate_session(
@@ -149,7 +180,6 @@ def validate_session(
     The row is locked until transaction completion. Revoked, unknown,
     idle-expired, and absolute-expired sessions are all rejected.
     """
-
     now = now or datetime.now(timezone.utc)
     _validate_now(now)
     token_hash = _token_hash(token)
@@ -220,11 +250,17 @@ def revoke_session(
     now: datetime | None = None,
 ) -> bool:
     """Revoke one session belonging to the specified identity."""
-
     now = now or datetime.now(timezone.utc)
     _validate_now(now)
 
-    if session_id <= 0 or telegram_identity_id <= 0:
+    if (
+        not isinstance(session_id, int)
+        or isinstance(session_id, bool)
+        or session_id <= 0
+        or not isinstance(telegram_identity_id, int)
+        or isinstance(telegram_identity_id, bool)
+        or telegram_identity_id <= 0
+    ):
         raise SessionError("Invalid session or identity")
 
     with db.begin():
@@ -248,16 +284,9 @@ def revoke_all_sessions(
     now: datetime | None = None,
 ) -> int:
     """Revoke every active session belonging to one identity."""
-
     now = now or datetime.now(timezone.utc)
     _validate_now(now)
-
-    if (
-        not isinstance(telegram_identity_id, int)
-        or isinstance(telegram_identity_id, bool)
-        or telegram_identity_id <= 0
-    ):
-        raise SessionError("Invalid Telegram identity")
+    _validate_identity_id(telegram_identity_id)
 
     with db.begin():
         result = db.execute(
