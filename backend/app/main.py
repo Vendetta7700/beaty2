@@ -9,6 +9,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.models import services
+from datetime import date
+from uuid import UUID
+
+from app.services.availability import (
+    CalendarError,
+    available_slots,
+)
 
 from app.config import get_settings
 from app.database import check_database, get_db
@@ -187,6 +194,48 @@ def list_services(
         }
         for row in rows
     ]
+@app.get("/api/availability")
+def get_availability(
+    service_id: UUID,
+    day: date,
+    db: Session = Depends(get_db),
+):
+    service = db.execute(
+        select(services.c.id).where(
+            services.c.public_id == service_id,
+            services.c.active.is_(True),
+            services.c.archived_at.is_(None),
+        )
+    ).scalar_one_or_none()
+
+    if service is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Service not found",
+        )
+
+    try:
+        slots = available_slots(
+            db,
+            service,
+            day,
+        )
+    except CalendarError:
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to calculate availability",
+        )
+
+    return {
+        "date": day.isoformat(),
+        "slots": [
+            {
+                "starts_at": slot.starts_at.isoformat(),
+                "ends_at": slot.ends_at.isoformat(),
+            }
+            for slot in slots
+        ],
+    }
 
 @app.post("/api/auth/telegram")
 def telegram_login(
