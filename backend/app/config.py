@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     app_origin: str | None = None
 
     bot_token: SecretStr | None = None
+    admin_telegram_id: int | None = None
     initdata_fingerprint_keys: SecretStr | None = None
     booking_fingerprint_key: SecretStr | None = None
 
