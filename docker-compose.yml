@@ -29,6 +29,24 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  
+  worker:
+    build: ./backend
+    command: ["python", "-m", "app.outbox_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-beauty}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-beauty_booking}
+      ENVIRONMENT: development
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:-}
+      INITDATA_FINGERPRINT_KEYS: ${INITDATA_FINGERPRINT_KEYS:-}
+    volumes:
+      - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
   frontend:
     build: ./frontend
     environment:
