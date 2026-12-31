@@ -3,6 +3,7 @@
 No HTTP routes are exposed. Request fingerprint creation and replay verification
 are deliberately supplied by the caller; this module never substitutes a digest.
 """
+from app.config import get_settings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import UUID
@@ -144,7 +145,9 @@ def create_booking(
             record_booking_event(session, booking_id=booking_id, previous=None, target="pending",
                 actor=actor, reason=request.limit_override_reason if count >= 3 else None,
                 recipient_telegram_id=_recipient(session, request.client_id),
-                max_attempts=settings["notification_settings"]["max_attempts"])
+                max_attempts=settings["notification_settings"]["max_attempts"],
+                admin_notification_telegram_id=get_settings().admin_telegram_id,
+                                )
             return booking_id
     except IntegrityError as exc:
         code = getattr(exc.orig, "sqlstate", None)
