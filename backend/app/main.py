@@ -154,6 +154,39 @@ def health():
 
     return {"status": "ok", "database": "ok"}
 
+@app.get("/api/services")
+def list_services(
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(
+        select(
+            services.c.public_id,
+            services.c.name,
+            services.c.description,
+            services.c.image_url,
+            services.c.price,
+            services.c.currency,
+            services.c.duration_minutes,
+        )
+        .where(
+            services.c.active.is_(True),
+            services.c.archived_at.is_(None),
+        )
+        .order_by(services.c.name)
+    ).mappings().all()
+
+    return [
+        {
+            "id": str(row["public_id"]),
+            "name": row["name"],
+            "description": row["description"],
+            "image_url": row["image_url"],
+            "price": format(row["price"], "f"),
+            "currency": row["currency"],
+            "duration_minutes": row["duration_minutes"],
+        }
+        for row in rows
+    ]
 
 @app.post("/api/auth/telegram")
 def telegram_login(
