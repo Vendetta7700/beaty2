@@ -76,6 +76,7 @@ export function Home() {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [comment, setComment] = useState('')
+  const [requestKey, setRequestKey] = useState('')
 
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
@@ -283,7 +284,7 @@ export function Home() {
         body: JSON.stringify({
           service_id: selectedService.id,
           starts_at: selectedSlot.starts_at,
-          request_key: crypto.randomUUID(),
+          request_key: requestKey,
           comment: comment.trim() || null,
         }),
       })
@@ -460,7 +461,10 @@ export function Home() {
                   {slots.map((slot) => (
                     <button
                       key={slot.starts_at}
-                      onClick={() => setSelectedSlot(slot)}
+                      onClick={() => {
+                        setSelectedSlot(slot)
+                        setRequestKey(crypto.randomUUID())
+                      }}
                       className={`rounded-xl border p-3 text-sm font-medium ${
                         selectedSlot?.starts_at === slot.starts_at
                           ? 'border-rose-700 bg-rose-700 text-white'
