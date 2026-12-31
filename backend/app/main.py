@@ -11,6 +11,25 @@ from sqlalchemy import select
 from app.models import services
 from datetime import date
 from uuid import UUID
+import hashlib
+import hmac
+import json
+
+from datetime import datetime, timezone
+from sqlalchemy import insert, select, update
+
+from app.database import get_session_factory
+from app.models import bookings, clients, services, telegram_identities
+
+from app.services.bookings import (
+    BookingConflict,
+    BookingError,
+    ExistingRequest,
+    Fingerprint,
+    NewBooking,
+    create_booking,
+)
+from app.services.lifecycle import Actor
 
 from app.services.availability import (
     CalendarError,
@@ -48,6 +67,16 @@ SESSION_MAX_AGE = 12 * 60 * 60
 class TelegramLoginRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16384)
 
+class ProfileCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    phone: str = Field(min_length=5, max_length=32)
+
+
+class BookingCreateRequest(BaseModel):
+    service_id: UUID
+    starts_at: datetime
+    request_key: UUID
+    comment: str | None = Field(default=None, max_length=1000)
 
 def require_allowed_origin(request: Request) -> None:
     settings = get_settings()
@@ -347,3 +376,248 @@ def logout(
     return {
         "authenticated": False,
     }
+
+@app.get("/api/profile")
+def get_profile(
+    session=Depends(get_current_session),
+):
+    with get_session_factory()() as db:
+        profile = db.execute(
+            select(
+                clients.c.public_id,
+                clients.c.name,
+                clients.c.phone,
+            )
+            .select_from(
+                clients.join(
+                    telegram_identities,
+                    clients.c.id == telegram_identities.c.client_id,
+                )
+            )
+            .where(
+                telegram_identities.c.id == session.telegram_identity_id,
+                clients.c.merged_into_id.is_(None),
+            )
+        ).mappings().one_or_none()
+
+    if profile is None:
+        return {"profile": None}
+
+    return {
+        "profile": {
+            "id": str(profile["public_id"]),
+            "name": profile["name"],
+            "phone": profile["phone"],
+        }
+    }
+
+
+@app.post("/api/profile", status_code=201)
+def create_profile(
+    payload: ProfileCreateRequest,
+    session=Depends(require_csrf),
+):
+    name = payload.name.strip()
+    phone = payload.phone.strip()
+
+    if not name or not phone:
+        raise HTTPException(
+            status_code=422,
+            detail="Name and phone are required",
+        )
+
+    with get_session_factory().begin() as db:
+        identity = db.execute(
+            select(telegram_identities)
+            .where(
+                telegram_identities.c.id == session.telegram_identity_id
+            )
+            .with_for_update()
+        ).mappings().one_or_none()
+
+        if identity is None:
+            raise HTTPException(status_code=401, detail="Identity not found")
+
+        if identity["client_id"] is not None:
+            raise HTTPException(status_code=409, detail="Profile already exists")
+
+        profile = db.execute(
+            insert(clients)
+            .values(name=name, phone=phone)
+            .returning(
+                clients.c.public_id,
+                clients.c.id,
+                clients.c.name,
+                clients.c.phone,
+            )
+        ).mappings().one()
+
+        db.execute(
+            update(telegram_identities)
+            .where(telegram_identities.c.id == session.telegram_identity_id)
+            .values(client_id=profile["id"])
+        )
+
+    return {
+        "id": str(profile["public_id"]),
+        "name": profile["name"],
+        "phone": profile["phone"],
+    }
+
+@app.post("/api/bookings", status_code=201)
+def create_client_booking(
+    payload: BookingCreateRequest,
+    session=Depends(require_csrf),
+):
+    if payload.starts_at.utcoffset() is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Timezone-aware start time is required",
+        )
+
+    comment = payload.comment.strip() if payload.comment else None
+    comment = comment or None
+
+    settings = get_settings()
+
+    try:
+        key = settings.get_booking_fingerprint_key()
+    except ValueError:
+        raise HTTPException(
+            status_code=503,
+            detail="Booking fingerprint key is not configured",
+        )
+
+    # Получаем внутренние идентификаторы.
+    with get_session_factory()() as db:
+        identity = db.execute(
+            select(
+                telegram_identities.c.id,
+                telegram_identities.c.client_id,
+            ).where(
+                telegram_identities.c.id == session.telegram_identity_id
+            )
+        ).mappings().one_or_none()
+
+        if identity is None:
+            raise HTTPException(status_code=401, detail="Identity not found")
+
+        if identity["client_id"] is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Create your profile first",
+            )
+
+        service_id = db.execute(
+            select(services.c.id).where(
+                services.c.public_id == payload.service_id,
+                services.c.active.is_(True),
+                services.c.archived_at.is_(None),
+            )
+        ).scalar_one_or_none()
+
+    if service_id is None:
+        raise HTTPException(status_code=404, detail="Service not found")
+
+    client_id = identity["client_id"]
+
+    canonical = json.dumps(
+        {
+            "identity_id": session.telegram_identity_id,
+            "client_id": client_id,
+            "request_key": str(payload.request_key),
+            "service_id": str(payload.service_id),
+            "starts_at": payload.starts_at.astimezone(
+                timezone.utc
+            ).isoformat(),
+            "comment": comment,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+    fingerprint = Fingerprint(
+        value=hmac.new(key, canonical, hashlib.sha256).digest(),
+        key_version=1,
+        format_version=1,
+    )
+
+    actor = Actor(
+        kind="client",
+        client_id=client_id,
+        telegram_identity_id=session.telegram_identity_id,
+    )
+
+    request = NewBooking(
+        client_id=client_id,
+        service_id=service_id,
+        starts_at=payload.starts_at,
+        request_key=payload.request_key,
+        comment=comment,
+    )
+
+    factory = get_session_factory()
+
+    try:
+        # create_booking самостоятельно управляет транзакцией.
+        with factory() as db:
+            booking_id = create_booking(
+                db,
+                request,
+                actor,
+                fingerprint,
+            )
+
+            created = db.execute(
+                select(
+                    bookings.c.public_id,
+                    bookings.c.status,
+                ).where(bookings.c.id == booking_id)
+            ).mappings().one()
+
+            return {
+                "id": str(created["public_id"]),
+                "status": created["status"],
+                "already_created": False,
+            }
+
+    except ExistingRequest as exc:
+        # Повторный запрос: проверяем, что содержимое действительно совпадает.
+        with factory() as db:
+            existing = db.execute(
+                select(
+                    bookings.c.public_id,
+                    bookings.c.status,
+                    bookings.c.request_fingerprint,
+                    bookings.c.fingerprint_key_version,
+                    bookings.c.fingerprint_format_version,
+                ).where(bookings.c.id == exc.booking_id)
+            ).mappings().one_or_none()
+
+        if (
+            existing is None
+            or existing["request_fingerprint"] is None
+            or existing["fingerprint_key_version"] != fingerprint.key_version
+            or existing["fingerprint_format_version"] != fingerprint.format_version
+            or not hmac.compare_digest(
+                bytes(existing["request_fingerprint"]),
+                fingerprint.value,
+            )
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Request key has already been used",
+            )
+
+        return {
+            "id": str(existing["public_id"]),
+            "status": existing["status"],
+            "already_created": True,
+        }
+
+    except BookingConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    except BookingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
