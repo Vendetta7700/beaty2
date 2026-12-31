@@ -47,6 +47,7 @@ def record_booking_event(
     session: Session, *, booking_id: int, previous: str | None, target: str,
     actor: Actor, reason: str | None, recipient_telegram_id: int | None,
     max_attempts: int, request_id=None,
+    admin_notification_telegram_id: int | None = None,
 ) -> int:
     """Write history and notification intent in the caller's transaction."""
     event_id = session.execute(insert(domain_events).values(
@@ -70,5 +71,24 @@ def record_booking_event(
         ).returning(notification_outbox.c.id)).scalar_one()
         session.execute(insert(notification_outbox_cycles).values(
             outbox_id=outbox_id, cycle_number=1, max_attempts=max_attempts,
+        ))
+
+        if admin_notification_telegram_id is not None and previous is None and target == "pending":
+        admin_outbox_id = session.execute(insert(notification_outbox).values(
+            event_id=event_id,
+            recipient_telegram_id=admin_notification_telegram_id,
+            notification_type="admin.booking_created",
+            payload={"booking_id": booking_id, "status": target},
+            status="pending",
+            attempt_count=0,
+            cycle_attempt_count=0,
+            cycle_number=1,
+            max_attempts=max_attempts,
+        ).returning(notification_outbox.c.id)).scalar_one()
+
+        session.execute(insert(notification_outbox_cycles).values(
+            outbox_id=admin_outbox_id,
+            cycle_number=1,
+            max_attempts=max_attempts,
         ))
     return event_id
