@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     bot_token: SecretStr | None = None
     initdata_fingerprint_keys: SecretStr | None = None
+    booking_fingerprint_key: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -55,6 +56,27 @@ class Settings(BaseSettings):
 
         return result
 
+def get_booking_fingerprint_key(self) -> bytes:
+    if self.booking_fingerprint_key is None:
+        raise ValueError(
+            "BOOKING_FINGERPRINT_KEY is not configured"
+        )
+
+    try:
+        key = bytes.fromhex(
+            self.booking_fingerprint_key.get_secret_value()
+        )
+    except ValueError as exc:
+        raise ValueError(
+            "Invalid booking fingerprint key"
+        ) from exc
+
+    if len(key) < 32:
+        raise ValueError(
+            "Booking fingerprint key must contain at least 32 bytes"
+        )
+
+    return key
 
 @lru_cache
 def get_settings() -> Settings:
