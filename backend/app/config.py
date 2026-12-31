@@ -20,7 +20,6 @@ class Settings(BaseSettings):
     )
 
     def get_initdata_fingerprint_keys(self) -> dict[int, bytes]:
-        """Parse versioned hexadecimal HMAC keys from environment."""
         if self.initdata_fingerprint_keys is None:
             raise ValueError("INITDATA_FINGERPRINT_KEYS is not configured")
 
@@ -56,27 +55,24 @@ class Settings(BaseSettings):
 
         return result
 
-def get_booking_fingerprint_key(self) -> bytes:
-    if self.booking_fingerprint_key is None:
-        raise ValueError(
-            "BOOKING_FINGERPRINT_KEY is not configured"
-        )
+    def get_booking_fingerprint_key(self) -> bytes:
+        if self.booking_fingerprint_key is None:
+            raise ValueError("BOOKING_FINGERPRINT_KEY is not configured")
 
-    try:
-        key = bytes.fromhex(
-            self.booking_fingerprint_key.get_secret_value()
-        )
-    except ValueError as exc:
-        raise ValueError(
-            "Invalid booking fingerprint key"
-        ) from exc
+        try:
+            key = bytes.fromhex(
+                self.booking_fingerprint_key.get_secret_value()
+            )
+        except ValueError as exc:
+            raise ValueError("Invalid booking fingerprint key") from exc
 
-    if len(key) < 32:
-        raise ValueError(
-            "Booking fingerprint key must contain at least 32 bytes"
-        )
+        if len(key) < 32:
+            raise ValueError(
+                "Booking fingerprint key must contain at least 32 bytes"
+            )
 
-    return key
+        return key
+
 
 @lru_cache
 def get_settings() -> Settings:
