@@ -43,6 +43,7 @@ def validate_transition(
             raise TransitionError("Cancellation cutoff has passed")
 
 
+
 def record_booking_event(
     session: Session, *, booking_id: int, previous: str | None, target: str,
     actor: Actor, reason: str | None, recipient_telegram_id: int | None,
@@ -56,24 +57,35 @@ def record_booking_event(
         payload={"booking_id": booking_id, "previous_status": previous, "status": target},
         schema_version=1, request_id=request_id,
     ).returning(domain_events.c.id)).scalar_one()
+
     session.execute(insert(booking_events).values(
         booking_id=booking_id, domain_event_id=event_id, previous_status=previous,
         new_status=target, actor_type=actor.kind, actor_client_id=actor.client_id,
         actor_telegram_identity_id=actor.telegram_identity_id, reason=reason,
     ))
+
+    # Уведомление клиента
     if recipient_telegram_id is not None:
         outbox_id = session.execute(insert(notification_outbox).values(
-            event_id=event_id, recipient_telegram_id=recipient_telegram_id,
+            event_id=event_id,
+            recipient_telegram_id=recipient_telegram_id,
             notification_type="booking.status_changed",
             payload={"booking_id": booking_id, "status": target},
-            status="pending", attempt_count=0, cycle_attempt_count=0,
-            cycle_number=1, max_attempts=max_attempts,
+            status="pending",
+            attempt_count=0,
+            cycle_attempt_count=0,
+            cycle_number=1,
+            max_attempts=max_attempts,
         ).returning(notification_outbox.c.id)).scalar_one()
+
         session.execute(insert(notification_outbox_cycles).values(
-            outbox_id=outbox_id, cycle_number=1, max_attempts=max_attempts,
+            outbox_id=outbox_id,
+            cycle_number=1,
+            max_attempts=max_attempts,
         ))
 
-        if admin_notification_telegram_id is not None and previous is None and target == "pending":
+    # Отдельное уведомление администратору о новой заявке
+    if admin_notification_telegram_id is not None and previous is None and target == "pending":
         admin_outbox_id = session.execute(insert(notification_outbox).values(
             event_id=event_id,
             recipient_telegram_id=admin_notification_telegram_id,
@@ -91,4 +103,5 @@ def record_booking_event(
             cycle_number=1,
             max_attempts=max_attempts,
         ))
+
     return event_id
