@@ -362,13 +362,22 @@ def process_one(session_factory, token: str) -> bool:
     return True
 
 
+
 def main():
     settings = get_settings()
 
-    if settings.bot_token is None:
-        raise RuntimeError("BOT_TOKEN is not configured")
+    token = (
+        settings.bot_token.get_secret_value()
+        if settings.bot_token is not None
+        else ""
+    )
 
-    token = settings.bot_token.get_secret_value()
+    if not token.strip():
+        raise RuntimeError(
+            "BOT_TOKEN is missing or empty. "
+            "Configure it in the environment before starting the worker."
+        )
+
     session_factory = get_session_factory()
 
     logger.info("Telegram notification worker started")
@@ -385,3 +394,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
